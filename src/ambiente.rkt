@@ -1,5 +1,5 @@
 #lang eopl
-;Autores: Santiago Criollo 2380661, Luis David Mendoza Manzano 2067621
+;Autores: Luis David Mendoza Manzano 2067621
 
 #|
   TAD ambiente: liga identificadores a valores.

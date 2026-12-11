@@ -1,5 +1,5 @@
 #lang eopl
-;Autores: Luis David Mendoza Manzano 2067621; Santiago Alexander criollo Ordoñez 2380661
+;Autores: Luis David Mendoza Manzano 2067621
 
 #|
   Interfaz del interpretador: lo que usan las baterías de pruebas.
@@ -31,6 +31,6 @@
 ;; Tipo del programa, escrito como texto: "int", "ref(bool)", "(int -> int)".
 (define tipo-del-programa
   (lambda (texto)
-    (eopl:error 'tipo-del-programa "el chequeador de tipos llega en la segunda entrega")))
+    (tipo->texto (tipo-de-programa (scan&parse texto)))))
 
 (provide (all-defined-out))

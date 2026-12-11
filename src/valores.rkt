@@ -1,5 +1,5 @@
 #lang eopl
-;Autores: Luis David Mendoza Manzano 2067621; Santiago Alexander criollo Ordoñez 2380661
+;Autores: Luis David Mendoza Manzano 2067621
 
 #|
   Valores expresados de TxLang-UV y sus extractores.

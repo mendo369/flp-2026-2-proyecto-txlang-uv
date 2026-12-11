@@ -1,4 +1,4 @@
-# Proyecto final — Interpretador de TxLang-UV
+﻿# Proyecto final — Interpretador de TxLang-UV
 
 Fundamentos de Interpretación y Compilación de Lenguajes de Programación
 Escuela de Ingeniería de Sistemas y Computación, Universidad del Valle
@@ -19,7 +19,6 @@ pierde el 20 %; quien no aparezca aquí no cuenta como parte del grupo.
 
 | Nombre completo                    | Código       | Correo institucional                   |
 | ---------------------------------- | ------------ | -------------------------------------- |
-| santiago alexander criollo ordoñez | 2380661-3743 | santiago.criollo@correounivalle.edu.co |
 | Luis David Mendoza Manzano         | 2067621      | mendoza.luis@correounivalle.edu.co     |
 
 ## Entregas

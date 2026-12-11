@@ -1,23 +1,53 @@
 #lang eopl
-;Autores: Luis David Mendoza Manzano 2067621; Santiago Alexander criollo Ordoñez 2380661
+;Autores: Luis David Mendoza Manzano 2067621
 
 #|
-  Interpretador de TxLang-UV: value-of y las primitivas.
+  Interpretador de TxLang-UV: value-of, las primitivas, registros, atomic y abort.
 
   value-of recibe una expresión y un ambiente y devuelve un valor expresado.
   El almacén es el único del módulo almacen.rkt: value-of lo modifica solo en
-  ref, set y las primitivas que lo requieran, nunca el ambiente.
-
-  Primera entrega: está todo lo del alcance menos transacciones, registros
-  y chequeo de tipos. atomic, abort, new y field se analizan y se escriben de
-  vuelta, pero evaluarlos aborta con un mensaje que lo dice; llegan en la
-  segunda entrega. Las declaraciones de registro tampoco se usan todavía.
+  ref, set y las transacciones (atomic / abort), nunca el ambiente.
 |#
 
 (require "sintaxis.rkt")
 (require "valores.rkt")
 (require "ambiente.rkt")
 (require "almacen.rkt")
+
+;;; ==========================================================
+;;; Estado de ejecución: pila de abortos y tabla de registros
+;;; ==========================================================
+
+;; Pila de continuaciones de los bloques atomic activos.
+(define pila-abortos '())
+
+;; Asociación ((nombre-registro . (campo1 campo2 ...)) ...) del programa actual.
+(define tabla-registros '())
+
+(define tiene-duplicados?
+  (lambda (lista)
+    (cond ((null? lista) #f)
+          ((memq (car lista) (cdr lista)) #t)
+          (else (tiene-duplicados? (cdr lista))))))
+
+(define construir-tabla-registros
+  (lambda (decls)
+    (letrec ((rec (lambda (restantes acc)
+                    (if (null? restantes)
+                        acc
+                        (cases decl-registro (car restantes)
+                          (una-decl-registro (nombre campos tipos)
+                            (cond
+                              ((assq nombre acc)
+                               (eopl:error 'record "registro duplicado: ~s" nombre))
+                              ((null? campos)
+                               (eopl:error 'record "el registro ~s debe declarar al menos un campo" nombre))
+                              ((tiene-duplicados? campos)
+                               (eopl:error 'record "el registro ~s tiene campos duplicados" nombre))
+                              (else
+                               (rec (cdr restantes)
+                                    (cons (cons nombre campos) acc))))))))))
+      (rec decls '()))))
 
 ;;; ==========================================================
 ;;; Programa
@@ -27,7 +57,10 @@
   (lambda (pgm)
     (cases programa pgm
       (un-programa (decls cuerpo)
-        (value-of cuerpo (amb-vacio))))))
+        (begin
+          (set! pila-abortos '())
+          (set! tabla-registros (construir-tabla-registros decls))
+          (value-of cuerpo (amb-vacio)))))))
 
 ;;; ==========================================================
 ;;; Expresiones
@@ -92,13 +125,85 @@
         (value-of cuerpo (amb-extendido-rec nombres idss cuerpos amb)))
 
       (atomic-exp (cuerpo id manejador)
-        (eopl:error 'value-of "atomic llega en la segunda entrega"))
+        (let ((resultado
+               (call-with-current-continuation
+                (lambda (k)
+                  (begin
+                    (abrir-transaccion!)
+                    (set! pila-abortos (cons k pila-abortos))
+                    (let ((v (value-of cuerpo amb)))
+                      (begin
+                        (set! pila-abortos (cdr pila-abortos))
+                        (confirmar-transaccion!)
+                        (cons 'ok v))))))))
+          (if (eq? (car resultado) 'ok)
+              (cdr resultado)
+              (value-of manejador
+                        (amb-extendido (list id) (list (cdr resultado)) amb)))))
+
       (abort-exp (e)
-        (eopl:error 'value-of "abort llega en la segunda entrega"))
-      (new-exp (nombre campos exps)
-        (eopl:error 'value-of "new llega en la segunda entrega"))
+        (let* ((msg-val (value-of e amb))
+               (msg-str (valor->cadena msg-val)))
+          (if (null? pila-abortos)
+              (eopl:error 'abort "abort fuera de bloque atomic: ~a" msg-str)
+              (let ((k (car pila-abortos)))
+                (begin
+                  (set! pila-abortos (cdr pila-abortos))
+                  (revertir-transaccion!)
+                  (k (cons 'abort (cadena-val msg-str))))))))
+
+      (new-exp (nombre campos-dados exps)
+        (construir-registro nombre campos-dados (evaluar-lista exps amb)))
+
       (field-exp (e campo)
-        (eopl:error 'value-of "field llega en la segunda entrega")))))
+        (acceder-campo (value-of e amb) campo)))))
+
+;; Construye un valor de registro validando que no falten ni sobren campos.
+;; Los campos pueden darse en cualquier orden y se almacenan en el orden declarado.
+(define construir-registro
+  (lambda (nombre campos-dados vals-dados)
+    (let ((entrada (assq nombre tabla-registros)))
+      (if (not entrada)
+          (eopl:error 'new "registro no declarado: ~s" nombre)
+          (let ((campos-decl (cdr entrada)))
+            (begin
+              (if (tiene-duplicados? campos-dados)
+                  (eopl:error 'new "campos duplicados al construir el registro ~s" nombre)
+                  'ok)
+              (letrec ((verificar-sobrantes
+                        (lambda (cs)
+                          (cond ((null? cs) 'ok)
+                                ((memq (car cs) campos-decl)
+                                 (verificar-sobrantes (cdr cs)))
+                                (else
+                                 (eopl:error 'new "el campo ~s no pertenece al registro ~s"
+                                             (car cs) nombre))))))
+                (verificar-sobrantes campos-dados))
+              (let ((pares (map cons campos-dados vals-dados)))
+                (let ((vals-ordenados
+                       (map (lambda (c)
+                              (let ((p (assq c pares)))
+                                (if p
+                                    (cdr p)
+                                    (eopl:error 'new "falta el campo ~s al construir el registro ~s"
+                                                c nombre))))
+                            campos-decl)))
+                  (registro-val nombre campos-decl vals-ordenados)))))))))
+
+;; Accede al campo de un registro; falla con mensaje claro si no es registro o no existe el campo.
+(define acceder-campo
+  (lambda (v campo)
+    (cases valor v
+      (registro-val (nombre campos vals)
+        (letrec ((buscar (lambda (cs vs)
+                           (cond ((null? cs)
+                                  (eopl:error 'field "el registro ~s no tiene el campo ~s"
+                                              nombre campo))
+                                 ((eqv? (car cs) campo) (car vs))
+                                 (else (buscar (cdr cs) (cdr vs)))))))
+          (buscar campos vals)))
+      (else
+        (eopl:error 'field "se esperaba un registro y llegó ~a" (valor->texto v))))))
 
 ;; Evalúa de izquierda a derecha y devuelve la lista de valores.
 (define evaluar-lista
